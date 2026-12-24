@@ -1,0 +1,103 @@
+#Copyright 2026 Apheleia
+#
+#Description:
+# Apheleia Verification Library (AVL) - cocotb recipe for the xezim simulator
+#
+# cocotb ships no makefile for xezim, and its Makefile.sim rejects any SIM it
+# has no recipe for. sim.mk therefore includes this file in place of
+# Makefile.sim when SIM=xezim. It does the work of both Makefile.sim and
+# simulators/Makefile.<sim>, and takes the same variables as cocotb's recipes.
+#
+#     make sim SIM=xezim
+#     make sim SIM=xezim WAVES=1                      write sim_build/<top>.fst
+#     make sim SIM=xezim XEZIM_BIN_DIR=/path/to/bin   xezim is not on PATH
+
+.PHONY: all
+all: sim
+
+# Use the python cocotb was installed into, as Makefile.sim does
+PYTHON_BIN := $(shell cocotb-config --python-bin)
+ifeq ($(PYTHON_BIN),)
+  $(error Unable to run cocotb-config - is cocotb installed and on PATH?)
+endif
+
+include $(shell $(PYTHON_BIN) -m cocotb_tools.config --makefiles)/Makefile.inc
+
+ifneq ($(or $(filter-out $(TOPLEVEL_LANG),verilog),$(VHDL_SOURCES)),)
+
+$(COCOTB_RESULTS_FILE):
+	@echo "Skipping simulation as only Verilog is supported on simulator=$(SIM)"
+debug: $(COCOTB_RESULTS_FILE)
+
+else
+
+CMD_BIN := xezim
+
+ifdef XEZIM_BIN_DIR
+  CMD := $(shell :; command -v $(XEZIM_BIN_DIR)/$(CMD_BIN) 2>/dev/null)
+else
+  # auto-detect bin dir from system path
+  CMD := $(shell :; command -v $(CMD_BIN) 2>/dev/null)
+endif
+
+# Only needed to simulate, so that "make clean" works without xezim
+ifeq ($(CMD),)
+  CMD = $(error Unable to find $(CMD_BIN) - add it to PATH or set XEZIM_BIN_DIR)
+endif
+
+ifdef COCOTB_TOPLEVEL
+  TOPMODULE_ARG := -s $(COCOTB_TOPLEVEL)
+else
+  TOPMODULE_ARG :=
+endif
+
+# There is no cocotb VPI library specific to xezim. The VCS one is plain VPI,
+# and is the one xezim's own cocotb runner (contrib/cocotb) uses.
+XEZIM_VPI_LIB := $(shell $(PYTHON_BIN) -m cocotb_tools.config --lib-name-path vpi vcs)
+
+# Applies to modules without a timescale of their own
+COMPILE_ARGS += --timescale $(COCOTB_HDL_TIMEUNIT)/$(COCOTB_HDL_TIMEPRECISION)
+
+ifdef VERILOG_INCLUDE_DIRS
+  COMPILE_ARGS += $(addprefix -I , $(VERILOG_INCLUDE_DIRS))
+endif
+
+ifeq ($(WAVES), 1)
+  SIM_ARGS += --fst $(SIM_BUILD)/$(COCOTB_TOPLEVEL).fst
+endif
+
+# xezim stops at 100ms of simulated time by default. Leave ending the
+# simulation to cocotb. Listed first so that SIM_ARGS can still set a limit.
+XEZIM_ARGS = --max-time none --vpi-lib $(XEZIM_VPI_LIB) $(TOPMODULE_ARG) \
+             $(COMPILE_ARGS) $(SIM_ARGS) $(EXTRA_ARGS) $(VERILOG_SOURCES) \
+             $(call deprecate,PLUSARGS,COCOTB_PLUSARGS)
+
+XEZIM_ENV = COCOTB_TEST_MODULES=$(call deprecate,MODULE,COCOTB_TEST_MODULES) \
+            COCOTB_TESTCASE=$(call deprecate,TESTCASE,COCOTB_TESTCASE) \
+            COCOTB_TEST_FILTER=$(COCOTB_TEST_FILTER) \
+            COCOTB_TOPLEVEL=$(call deprecate,TOPLEVEL,COCOTB_TOPLEVEL) \
+            TOPLEVEL_LANG=$(TOPLEVEL_LANG)
+
+# xezim elaborates the sources at run time, so there is no compilation phase
+
+# "make sim" always runs the simulation. cocotb 2.1 does this by deleting the
+# old results file before it is looked at, but under "make -j" the two happen
+# in parallel, and the old file can make the simulation look up to date. Only
+# "make regression" is meant to skip it.
+ifeq ($(filter regression $(COCOTB_RESULTS_FILE),$(MAKECMDGOALS)),)
+.PHONY: _rm_results
+$(COCOTB_RESULTS_FILE): _rm_results
+endif
+
+$(COCOTB_RESULTS_FILE): $(VERILOG_SOURCES) $(CUSTOM_COMPILE_DEPS) $(CUSTOM_SIM_DEPS) | $(SIM_BUILD)
+	$(RM) $(COCOTB_RESULTS_FILE)
+
+	$(XEZIM_ENV) $(SIM_CMD_PREFIX) $(CMD) $(XEZIM_ARGS) $(SIM_CMD_SUFFIX)
+
+	$(call check_results)
+
+.PHONY: debug
+debug:
+	"$(MAKE)" -f $(firstword $(MAKEFILE_LIST)) SIM_CMD_PREFIX="gdb --args" sim
+
+endif

@@ -44,7 +44,12 @@ EXTRA_ARGS           += -j 0 -CFLAGS -O0
 VERILOG_SOURCES      += $(sort $(wildcard $(CURDIR)/sv/*.vlt))
 endif
 
+ifeq ($(SIM), xezim)
+# cocotb has no recipe for xezim, so use the one shared by all the examples
+include $(dir $(realpath $(lastword $(MAKEFILE_LIST))))../Makefile.xezim
+else
 include $(shell cocotb-config --makefiles)/Makefile.sim
+endif
 
 ifeq ($(SIM), verilator)
 # cocotb adds --public-flat-rw, which makes every signal - including those in

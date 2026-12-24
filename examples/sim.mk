@@ -42,7 +42,13 @@ EXTRA_ARGS           += --trace --trace-structs
 endif
 
 # include cocotb's make rules to take care of the simulator setup
+ifeq ($(SIM), xezim)
+# cocotb has no recipe for xezim, so use the one next to this file. Examples
+# reach this file through a symlink, hence realpath.
+include $(dir $(realpath $(lastword $(MAKEFILE_LIST))))Makefile.xezim
+else
 include $(shell cocotb-config --makefiles)/Makefile.sim
+endif
 
 clean::
 	rm -rf cocotb/__pycache__/
